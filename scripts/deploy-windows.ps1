@@ -1,5 +1,6 @@
+#Requires -RunAsAdministrator
 param(
-    [Parameter(Mandatory=$true)][string]$PackageDirectory,
+    [string]$PackageDirectory = "$PSScriptRoot\..\publish\framework-dependent",
     [string]$InstallDirectory = 'C:\Program Files\NginxManager',
     [string]$ServiceName = 'NginxManager',
     [string]$BindAddress = '127.0.0.1',
@@ -14,9 +15,9 @@ $source = (Resolve-Path $PackageDirectory).Path
 $target = [System.IO.Path]::GetFullPath($InstallDirectory)
 if (-not (Test-Path (Join-Path $source 'NginxManager.Api.dll'))) { throw 'PackageDirectory does not contain NginxManager.Api.dll.' }
 $dotnetCommand = Get-Command dotnet -ErrorAction SilentlyContinue
-if (-not $dotnetCommand) { throw '未找到 dotnet。请先安装 ASP.NET Core 8 Runtime。' }
+if (-not $dotnetCommand) { throw 'dotnet was not found. Install ASP.NET Core 8 Runtime first.' }
 $hasAspNetCore8 = dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft\.AspNetCore\.App 8\.' }
-if (-not $hasAspNetCore8) { throw '未检测到 Microsoft.AspNetCore.App 8.x。请先安装 ASP.NET Core 8 Runtime。' }
+if (-not $hasAspNetCore8) { throw 'Microsoft.AspNetCore.App 8.x was not found. Install ASP.NET Core 8 Runtime first.' }
 if ($BindAddress -notin @('127.0.0.1','::1') -and (-not $CertificatePath -or -not $CertificateKeyPath)) { throw 'LAN binding requires a formal HTTPS certificate and private key.' }
 
 $existingData = Join-Path $target 'data'
