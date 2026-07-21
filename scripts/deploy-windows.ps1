@@ -13,12 +13,46 @@ param(
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path $PackageDirectory).Path
 $target = [System.IO.Path]::GetFullPath($InstallDirectory)
+$managementArguments = @('BindAddress','HttpPort','HttpsPort','CertificatePath','CertificateKeyPath','AllowedNetworks')
+$updateManagement = $managementArguments | Where-Object { $PSBoundParameters.ContainsKey($_) } | Select-Object -First 1
+
+function New-ManagementSettings {
+    return [ordered]@{
+        BindAddress = $BindAddress
+        HttpPort = $HttpPort
+        HttpsPort = $HttpsPort
+        CertificatePath = $CertificatePath
+        CertificateKeyPath = $CertificateKeyPath
+        AllowedNetworks = $AllowedNetworks
+    }
+}
+
+function Test-ConfiguredFile([string]$PathValue) {
+    if ([string]::IsNullOrWhiteSpace($PathValue)) { return $false }
+    $candidate = if ([System.IO.Path]::IsPathRooted($PathValue)) { $PathValue } else { Join-Path $target $PathValue }
+    return Test-Path -LiteralPath $candidate -PathType Leaf
+}
+
+function Set-ManagementSettings($Settings, $Management) {
+    if ($null -eq $Settings.PSObject.Properties['Management']) {
+        $Settings | Add-Member -MemberType NoteProperty -Name Management -Value ([pscustomobject]$Management)
+        return
+    }
+    foreach ($entry in $Management.GetEnumerator()) {
+        if ($null -eq $Settings.Management.PSObject.Properties[$entry.Key]) {
+            $Settings.Management | Add-Member -MemberType NoteProperty -Name $entry.Key -Value $entry.Value
+        } else {
+            $Settings.Management.($entry.Key) = $entry.Value
+        }
+    }
+}
+
 if (-not (Test-Path (Join-Path $source 'NginxManager.Api.dll'))) { throw 'PackageDirectory does not contain NginxManager.Api.dll.' }
 $dotnetCommand = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $dotnetCommand) { throw 'dotnet was not found. Install ASP.NET Core 8 Runtime first.' }
 $hasAspNetCore8 = dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft\.AspNetCore\.App 8\.' }
 if (-not $hasAspNetCore8) { throw 'Microsoft.AspNetCore.App 8.x was not found. Install ASP.NET Core 8 Runtime first.' }
-if ($BindAddress -notin @('127.0.0.1','::1') -and (-not $CertificatePath -or -not $CertificateKeyPath)) { throw 'LAN binding requires a formal HTTPS certificate and private key.' }
+if ($BindAddress -notin @('127.0.0.1','::1') -and (-not (Test-ConfiguredFile $CertificatePath) -or -not (Test-ConfiguredFile $CertificateKeyPath))) { throw 'LAN binding requires existing HTTPS certificate and private key files.' }
 
 $existingData = Join-Path $target 'data'
 $existingConfig = Join-Path $target 'appsettings.Production.json'
@@ -32,6 +66,19 @@ if (-not (Test-Path $existingConfig)) {
         Management = @{ BindAddress=$BindAddress; HttpPort=$HttpPort; HttpsPort=$HttpsPort; CertificatePath=$CertificatePath; CertificateKeyPath=$CertificateKeyPath; AllowedNetworks=$AllowedNetworks }
     }
     $settings | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $existingConfig -Encoding UTF8
+} else {
+    $settings = Get-Content -LiteralPath $existingConfig -Raw | ConvertFrom-Json
+    $existingManagement = $settings.Management
+    $invalidLanConfiguration = $null -ne $existingManagement -and
+        $existingManagement.BindAddress -notin @('127.0.0.1','::1') -and
+        (-not (Test-ConfiguredFile $existingManagement.CertificatePath) -or -not (Test-ConfiguredFile $existingManagement.CertificateKeyPath))
+    if ($updateManagement -or $invalidLanConfiguration) {
+        if ($invalidLanConfiguration -and -not $updateManagement) {
+            Write-Warning 'Existing LAN configuration has no valid certificate. Falling back to loopback HTTP.'
+        }
+        Set-ManagementSettings $settings (New-ManagementSettings)
+        $settings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $existingConfig -Encoding UTF8
+    }
 }
 
 $dotnetHost = $dotnetCommand.Source

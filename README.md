@@ -100,6 +100,17 @@ Windows（管理员 PowerShell）：
 .\scripts\deploy-windows.ps1 -PackageDirectory .\publish\framework-dependent
 ```
 
+不传参数时默认使用上述发布目录，并以 `127.0.0.1:5080` 首次启动。配置局域网正式 HTTPS 时可重复运行部署脚本；显式传入的监听、证书和允许网段参数会更新已有的 `appsettings.Production.json`：
+
+```powershell
+.\scripts\deploy-windows.ps1 `
+  -BindAddress "192.168.1.20" `
+  -HttpsPort 5443 `
+  -CertificatePath "D:\nginx\cert\manager.pem" `
+  -CertificateKeyPath "D:\nginx\cert\manager.key" `
+  -AllowedNetworks "192.168.1.0/24"
+```
+
 Linux：
 
 ```bash
