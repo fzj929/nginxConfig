@@ -111,6 +111,16 @@ Windows（管理员 PowerShell）：
   -AllowedNetworks "192.168.1.0/24"
 ```
 
+也可以使用 OpenSSL 在目标主机生成带 DNS/IP SAN 的自签名管理证书，并自动配置、重启服务：
+
+```powershell
+.\scripts\configure-management-https.ps1 `
+  -DnsName "nginx.mybips.com" `
+  -IpAddress "192.168.18.232"
+```
+
+默认生成到 `C:\Program Files\NginxManager\cert`。每台客户端必须将 `management.crt` 导入“受信任的根证书颁发机构”，并确保局域网 DNS 将域名解析到该主机。私钥不得复制到客户端或提交到 Git。
+
 Linux：
 
 ```bash

@@ -1,0 +1,90 @@
+#Requires -RunAsAdministrator
+param(
+    [string]$DnsName = 'nginx.mybips.com',
+    [string]$IpAddress = '192.168.18.232',
+    [int]$HttpsPort = 5443,
+    [int]$ValidDays = 825,
+    [string]$InstallDirectory = 'C:\Program Files\NginxManager',
+    [string]$PackageDirectory = "$PSScriptRoot\..\publish\framework-dependent",
+    [string[]]$AllowedNetworks = @(),
+    [switch]$Force
+)
+
+$ErrorActionPreference = 'Stop'
+
+$parsedAddress = $null
+if (-not [System.Net.IPAddress]::TryParse($IpAddress, [ref]$parsedAddress)) { throw "Invalid IP address: $IpAddress" }
+if ($DnsName -notmatch '^(?=.{1,253}$)([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$') { throw "Invalid DNS name: $DnsName" }
+if ($ValidDays -lt 1 -or $ValidDays -gt 3650) { throw 'ValidDays must be between 1 and 3650.' }
+
+$opensslCandidates = @(
+    (Get-Command openssl -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1),
+    (Join-Path $env:ProgramFiles 'Git\usr\bin\openssl.exe'),
+    (Join-Path $env:ProgramFiles 'OpenSSL-Win64\bin\openssl.exe')
+)
+$openssl = $opensslCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+if (-not $openssl) { throw 'OpenSSL was not found. Install OpenSSL or Git for Windows and add openssl.exe to PATH.' }
+
+$certificateDirectory = Join-Path ([System.IO.Path]::GetFullPath($InstallDirectory)) 'cert'
+$certificatePath = Join-Path $certificateDirectory 'management.crt'
+$privateKeyPath = Join-Path $certificateDirectory 'management.key'
+New-Item -ItemType Directory -Force -Path $certificateDirectory | Out-Null
+
+if ((Test-Path -LiteralPath $certificatePath -PathType Leaf) -or (Test-Path -LiteralPath $privateKeyPath -PathType Leaf)) {
+    if (-not $Force) { throw "Certificate files already exist in $certificateDirectory. Use -Force to replace them." }
+}
+
+$configPath = Join-Path $env:TEMP ("nginx-manager-openssl-{0}.cnf" -f [Guid]::NewGuid().ToString('N'))
+$config = @"
+[req]
+prompt = no
+distinguished_name = subject
+x509_extensions = server_extensions
+
+[subject]
+CN = $DnsName
+O = Nginx Manager
+
+[server_extensions]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = @alternative_names
+
+[alternative_names]
+DNS.1 = $DnsName
+IP.1 = $IpAddress
+"@
+
+try {
+    Set-Content -LiteralPath $configPath -Value $config -Encoding Ascii
+    & $openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days $ValidDays -config $configPath -keyout $privateKeyPath -out $certificatePath
+    if ($LASTEXITCODE -ne 0) { throw "OpenSSL failed with exit code $LASTEXITCODE." }
+} finally {
+    Remove-Item -LiteralPath $configPath -Force -ErrorAction SilentlyContinue
+}
+
+& icacls.exe $privateKeyPath /inheritance:r /grant:r '*S-1-5-18:(R)' '*S-1-5-32-544:(R)' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Failed to restrict private key permissions.' }
+
+& $openssl x509 -in $certificatePath -noout -subject -dates -ext subjectAltName
+if ($LASTEXITCODE -ne 0) { throw 'Generated certificate validation failed.' }
+
+if ($AllowedNetworks.Count -eq 0) {
+    $octets = $IpAddress.Split('.')
+    if ($octets.Count -eq 4) { $AllowedNetworks = @((($octets[0..2] -join '.') + '.0/24'), '127.0.0.1/32', '::1/128') }
+    else { $AllowedNetworks = @('127.0.0.1/32', '::1/128') }
+}
+
+& (Join-Path $PSScriptRoot 'deploy-windows.ps1') `
+    -PackageDirectory $PackageDirectory `
+    -InstallDirectory $InstallDirectory `
+    -BindAddress $IpAddress `
+    -HttpsPort $HttpsPort `
+    -CertificatePath $certificatePath `
+    -CertificateKeyPath $privateKeyPath `
+    -AllowedNetworks $AllowedNetworks
+if ($LASTEXITCODE -ne 0) { throw "Deployment failed with exit code $LASTEXITCODE." }
+
+Write-Host "Management HTTPS configured: https://${DnsName}:$HttpsPort"
+Write-Host "Trust this certificate on each client: $certificatePath"
