@@ -1,0 +1,21 @@
+[Unit]
+Description=Nginx Manager Web Control Deck
+After=network.target
+
+[Service]
+Type=notify
+User=nginx-manager
+Group=nginx-manager
+WorkingDirectory=/opt/nginx-manager
+ExecStart=/usr/bin/dotnet /opt/nginx-manager/NginxManager.Api.dll --ServiceMode=Systemd
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+Environment=ASPNETCORE_ENVIRONMENT=Production
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/nginx-manager
+
+[Install]
+WantedBy=multi-user.target

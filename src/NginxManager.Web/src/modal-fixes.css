@@ -1,0 +1,10 @@
+.modal-backdrop {
+  place-items: start center;
+  z-index: 100;
+  padding: 16px;
+  overflow: hidden;
+}
+
+.modal {
+  max-height: calc(100dvh - 32px);
+}
