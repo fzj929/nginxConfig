@@ -2,11 +2,12 @@
 **/obj/
 **/node_modules/
 **/dist/
-data/
+/data/
+/src/NginxManager.Api/data/keys/
+/src/NginxManager.Api/data/management-https.json
 publish/
 *.db
 *.db-shm
 *.db-wal
 .env
 appsettings.Production.json
-
