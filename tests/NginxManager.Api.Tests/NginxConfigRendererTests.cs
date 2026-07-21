@@ -107,6 +107,30 @@ public sealed class NginxConfigRendererTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Start_Rejects_Config_Entry_From_Previous_Nginx_Root()
+    {
+        var executable = Path.Combine(_root, OperatingSystem.IsWindows() ? "nginx.exe" : "nginx");
+        var mainConfig = Path.Combine(_root, "conf", "nginx-manager.conf");
+        var previousConfig = Path.Combine(Path.GetTempPath(), "previous-nginx-root", "conf", "nginx-manager", "versions", "old", "nginx.conf");
+        await File.WriteAllTextAsync(mainConfig, $"# Managed entry - do not edit\ninclude \"{NginxEnvironmentService.NormalizePath(previousConfig)}\";\n");
+        _db.Settings.Add(new SystemSetting
+        {
+            Id = 1,
+            NginxRoot = _root,
+            ExecutablePath = executable,
+            MainConfigPath = mainConfig,
+            PidPath = Path.Combine(_root, "logs", "nginx.pid")
+        });
+        await _db.SaveChangesAsync();
+
+        var service = new NginxEnvironmentService(_db, NullLogger<NginxEnvironmentService>.Instance);
+        var result = await service.ExecuteActionAsync("start");
+
+        Assert.False(result.Success);
+        Assert.Contains("旧 Nginx 根目录", result.Error);
+    }
+
+    [Fact]
     public async Task Certificate_List_Sorts_DateTimeOffset_With_Sqlite()
     {
         _db.Certificates.AddRange(

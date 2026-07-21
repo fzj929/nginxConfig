@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using NginxManager.Api.Data;
 using NginxManager.Api.Models;
@@ -66,11 +67,12 @@ public sealed class NginxEnvironmentService(AppDbContext db, ILogger<NginxEnviro
         var firstLine = combined.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
         var pid = ReadManagedPid(settings);
         var running = pid.HasValue && IsExpectedProcess(pid.Value, settings);
+        var configReady = IsManagedConfigReady(settings, out var configIssue);
         return new(running ? "running" : "stopped", firstLine, running ? pid : null,
             settings.ExecutablePath, settings.MainConfigPath,
             combined.Contains("--with-stream", StringComparison.OrdinalIgnoreCase) || combined.Contains("ngx_stream", StringComparison.OrdinalIgnoreCase),
-            File.Exists(settings.MainConfigPath),
-            versionResult.Success ? null : versionResult.Error);
+            configReady,
+            configIssue ?? (versionResult.Success ? null : versionResult.Error));
     }
 
     public async Task<CommandResult> TestConfigAsync(string configPath, CancellationToken ct = default)
@@ -80,6 +82,9 @@ public sealed class NginxEnvironmentService(AppDbContext db, ILogger<NginxEnviro
         var path = Path.GetFullPath(configPath);
         if (!File.Exists(path))
             return new(false, -1, "", $"配置文件不存在：{path}。请先在“配置发布”页面发布当前草稿。");
+        if (string.Equals(path, Path.GetFullPath(settings.MainConfigPath), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            && !IsManagedConfigReady(settings, out var configIssue))
+            return new(false, -1, "", configIssue!);
         return await RunAsync(settings, ["-t", "-p", NormalizePrefix(settings.NginxRoot), "-c", NormalizePath(path)], TimeSpan.FromSeconds(20), ct);
     }
 
@@ -103,8 +108,8 @@ public sealed class NginxEnvironmentService(AppDbContext db, ILogger<NginxEnviro
     {
         var pid = ReadManagedPid(settings);
         if (pid.HasValue && IsExpectedProcess(pid.Value, settings)) return new(false, -1, "", "受管 Nginx 已经在运行。");
-        if (!File.Exists(settings.MainConfigPath))
-            return new(false, -1, "", $"受管配置文件不存在：{settings.MainConfigPath}。请先在“配置发布”页面发布当前草稿。");
+        if (!IsManagedConfigReady(settings, out var configIssue))
+            return new(false, -1, "", configIssue!);
         return await RunAsync(settings, ["-p", NormalizePrefix(settings.NginxRoot), "-c", NormalizePath(settings.MainConfigPath)], TimeSpan.FromSeconds(20), ct);
     }
 
@@ -190,6 +195,48 @@ public sealed class NginxEnvironmentService(AppDbContext db, ILogger<NginxEnviro
             catch { return true; }
         }
         catch { return false; }
+    }
+
+    private static bool IsManagedConfigReady(SystemSetting settings, out string? issue)
+    {
+        issue = null;
+        if (!File.Exists(settings.MainConfigPath))
+        {
+            issue = $"受管配置文件不存在：{settings.MainConfigPath}。请先在“配置发布”页面发布当前草稿。";
+            return false;
+        }
+
+        try
+        {
+            var entry = File.ReadAllText(settings.MainConfigPath);
+            var match = Regex.Match(entry, "(?im)^\\s*include\\s+[\"'](?<path>[^\"']+)[\"']\\s*;");
+            if (!match.Success)
+            {
+                issue = "受管配置入口格式无效。请在“配置发布”页面重新发布当前草稿。";
+                return false;
+            }
+
+            var includedConfig = Path.GetFullPath(match.Groups["path"].Value);
+            var versionsRoot = Path.GetFullPath(Path.Combine(settings.NginxRoot, "conf", "nginx-manager", "versions"))
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!includedConfig.StartsWith(versionsRoot, comparison))
+            {
+                issue = $"受管配置仍引用旧 Nginx 根目录：{includedConfig}。请在“配置发布”页面重新发布当前草稿。";
+                return false;
+            }
+            if (!File.Exists(includedConfig))
+            {
+                issue = $"受管配置引用的版本文件不存在：{includedConfig}。请在“配置发布”页面重新发布当前草稿。";
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            issue = $"无法读取受管配置入口：{ex.Message}。请在“配置发布”页面重新发布当前草稿。";
+            return false;
+        }
     }
 
     private static void EnsureManaged(SystemSetting settings)
