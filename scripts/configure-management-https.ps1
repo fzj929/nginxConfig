@@ -30,9 +30,12 @@ $certificatePath = Join-Path $certificateDirectory 'management.crt'
 $privateKeyPath = Join-Path $certificateDirectory 'management.key'
 New-Item -ItemType Directory -Force -Path $certificateDirectory | Out-Null
 
-if ((Test-Path -LiteralPath $certificatePath -PathType Leaf) -or (Test-Path -LiteralPath $privateKeyPath -PathType Leaf)) {
-    if (-not $Force) { throw "Certificate files already exist in $certificateDirectory. Use -Force to replace them." }
+$certificateExists = Test-Path -LiteralPath $certificatePath -PathType Leaf
+$privateKeyExists = Test-Path -LiteralPath $privateKeyPath -PathType Leaf
+if ($certificateExists -xor $privateKeyExists) {
+    if (-not $Force) { throw "The certificate pair in $certificateDirectory is incomplete. Use -Force to replace it." }
 }
+$generateCertificate = $Force -or -not ($certificateExists -and $privateKeyExists)
 
 $configPath = Join-Path $env:TEMP ("nginx-manager-openssl-{0}.cnf" -f [Guid]::NewGuid().ToString('N'))
 $config = @"
@@ -56,12 +59,16 @@ DNS.1 = $DnsName
 IP.1 = $IpAddress
 "@
 
-try {
-    Set-Content -LiteralPath $configPath -Value $config -Encoding Ascii
-    & $openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days $ValidDays -config $configPath -keyout $privateKeyPath -out $certificatePath
-    if ($LASTEXITCODE -ne 0) { throw "OpenSSL failed with exit code $LASTEXITCODE." }
-} finally {
-    Remove-Item -LiteralPath $configPath -Force -ErrorAction SilentlyContinue
+if ($generateCertificate) {
+    try {
+        Set-Content -LiteralPath $configPath -Value $config -Encoding Ascii
+        & $openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days $ValidDays -config $configPath -keyout $privateKeyPath -out $certificatePath
+        if ($LASTEXITCODE -ne 0) { throw "OpenSSL failed with exit code $LASTEXITCODE." }
+    } finally {
+        Remove-Item -LiteralPath $configPath -Force -ErrorAction SilentlyContinue
+    }
+} else {
+    Write-Host "Reusing existing certificate: $certificatePath"
 }
 
 & icacls.exe $privateKeyPath /inheritance:r /grant:r '*S-1-5-18:(R)' '*S-1-5-32-544:(R)' | Out-Null

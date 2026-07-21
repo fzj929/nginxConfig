@@ -85,8 +85,16 @@ $dotnetHost = $dotnetCommand.Source
 $application = Join-Path $target 'NginxManager.Api.dll'
 $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 $serviceCommand = "`"$dotnetHost`" `"$application`" --ServiceMode=Windows"
-if ($service) { Stop-Service -Name $ServiceName -Force; sc.exe config $ServiceName binPath= $serviceCommand start= auto | Out-Null }
-else { sc.exe create $ServiceName binPath= $serviceCommand start= auto DisplayName= "Nginx Manager" | Out-Null }
-sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/15000/""/0 | Out-Null
+if ($service) {
+    if ($service.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force }
+    $configOutput = & sc.exe config $ServiceName 'binPath=' $serviceCommand 'start=' 'auto' 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Failed to update Windows service: $($configOutput -join ' ')" }
+} else {
+    $service = New-Service -Name $ServiceName -BinaryPathName $serviceCommand -DisplayName 'Nginx Manager' -StartupType Automatic
+}
+$failureOutput = & sc.exe failure $ServiceName 'reset=' '86400' 'actions=' 'restart/5000/restart/15000/none/0' 2>&1
+if ($LASTEXITCODE -ne 0) { throw "Failed to configure service recovery: $($failureOutput -join ' ')" }
 Start-Service -Name $ServiceName
+$service = Get-Service -Name $ServiceName
+$service.WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
 Write-Host "Installed $ServiceName in $target"
