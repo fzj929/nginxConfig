@@ -87,8 +87,12 @@ $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 $serviceCommand = "`"$dotnetHost`" `"$application`" --ServiceMode=Windows"
 if ($service) {
     if ($service.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force }
-    $configOutput = & sc.exe config $ServiceName 'binPath=' $serviceCommand 'start=' 'auto' 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "Failed to update Windows service: $($configOutput -join ' ')" }
+    $escapedServiceName = $ServiceName.Replace("'", "''")
+    $serviceInstance = Get-CimInstance -ClassName Win32_Service -Filter "Name='$escapedServiceName'"
+    if (-not $serviceInstance) { throw "Windows service was found by Get-Service but not by CIM: $ServiceName" }
+    $changeResult = Invoke-CimMethod -InputObject $serviceInstance -MethodName Change -Arguments @{ PathName = $serviceCommand }
+    if ($changeResult.ReturnValue -ne 0) { throw "Failed to update Windows service path. Win32 error: $($changeResult.ReturnValue)" }
+    Set-Service -Name $ServiceName -StartupType Automatic
 } else {
     $service = New-Service -Name $ServiceName -BinaryPathName $serviceCommand -DisplayName 'Nginx Manager' -StartupType Automatic
 }
