@@ -6,6 +6,8 @@ param(
     [int]$ValidDays = 825,
     [string]$InstallDirectory = 'C:\Program Files\NginxManager',
     [string]$PackageDirectory = "$PSScriptRoot\..\publish\framework-dependent",
+    [string]$NginxCertificatePath = '',
+    [string]$NginxPrivateKeyPath = '',
     [string[]]$AllowedNetworks = @(),
     [switch]$Force
 )
@@ -28,14 +30,25 @@ if (-not $openssl) { throw 'OpenSSL was not found. Install OpenSSL or Git for Wi
 $certificateDirectory = Join-Path ([System.IO.Path]::GetFullPath($InstallDirectory)) 'cert'
 $certificatePath = Join-Path $certificateDirectory 'management.crt'
 $privateKeyPath = Join-Path $certificateDirectory 'management.key'
+$pfxPath = Join-Path $certificateDirectory 'management.pfx'
 New-Item -ItemType Directory -Force -Path $certificateDirectory | Out-Null
+
+if ([string]::IsNullOrWhiteSpace($NginxCertificatePath) -xor [string]::IsNullOrWhiteSpace($NginxPrivateKeyPath)) {
+    throw 'NginxCertificatePath and NginxPrivateKeyPath must be provided together.'
+}
+if (-not [string]::IsNullOrWhiteSpace($NginxCertificatePath)) {
+    $sourceCertificate = (Resolve-Path -LiteralPath $NginxCertificatePath).Path
+    $sourcePrivateKey = (Resolve-Path -LiteralPath $NginxPrivateKeyPath).Path
+    if ($sourceCertificate -ne $certificatePath) { Copy-Item -LiteralPath $sourceCertificate -Destination $certificatePath -Force }
+    if ($sourcePrivateKey -ne $privateKeyPath) { Copy-Item -LiteralPath $sourcePrivateKey -Destination $privateKeyPath -Force }
+}
 
 $certificateExists = Test-Path -LiteralPath $certificatePath -PathType Leaf
 $privateKeyExists = Test-Path -LiteralPath $privateKeyPath -PathType Leaf
 if ($certificateExists -xor $privateKeyExists) {
     if (-not $Force) { throw "The certificate pair in $certificateDirectory is incomplete. Use -Force to replace it." }
 }
-$generateCertificate = $Force -or -not ($certificateExists -and $privateKeyExists)
+$generateCertificate = [string]::IsNullOrWhiteSpace($NginxCertificatePath) -and ($Force -or -not ($certificateExists -and $privateKeyExists))
 
 $configPath = Join-Path $env:TEMP ("nginx-manager-openssl-{0}.cnf" -f [Guid]::NewGuid().ToString('N'))
 $config = @"
@@ -80,6 +93,18 @@ $privatePublicKey = (& $openssl pkey -in $privateKeyPath -pubout) -join "`n"
 if ($LASTEXITCODE -ne 0) { throw 'Failed to read the private key public key.' }
 if ($certificatePublicKey.Trim() -ne $privatePublicKey.Trim()) { throw 'The certificate and private key do not match. Use -Force to generate a new pair.' }
 
+$pfxPassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
+& $openssl pkcs12 -export -out $pfxPath -inkey $privateKeyPath -in $certificatePath -passout "pass:$pfxPassword"
+if ($LASTEXITCODE -ne 0) { throw 'Failed to convert the Nginx PEM certificate and private key to PKCS#12.' }
+$pfxCertificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($pfxPath, $pfxPassword)
+try {
+    if (-not $pfxCertificate.HasPrivateKey) { throw 'The generated PFX does not contain a private key.' }
+} finally {
+    $pfxCertificate.Dispose()
+}
+& icacls.exe $pfxPath /inheritance:r /grant:r '*S-1-5-18:(R)' '*S-1-5-32-544:(R)' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Failed to restrict PFX permissions.' }
+
 & $openssl x509 -in $certificatePath -noout -subject -dates -ext subjectAltName
 if ($LASTEXITCODE -ne 0) { throw 'Generated certificate validation failed.' }
 
@@ -94,8 +119,8 @@ if ($AllowedNetworks.Count -eq 0) {
     -InstallDirectory $InstallDirectory `
     -BindAddress $IpAddress `
     -HttpsPort $HttpsPort `
-    -CertificatePath $certificatePath `
-    -CertificateKeyPath $privateKeyPath `
+    -CertificatePath $pfxPath `
+    -CertificatePassword $pfxPassword `
     -AllowedNetworks $AllowedNetworks
 if ($LASTEXITCODE -ne 0) { throw "Deployment failed with exit code $LASTEXITCODE." }
 

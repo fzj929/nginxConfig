@@ -7,23 +7,38 @@ param(
     [int]$HttpPort = 5080,
     [int]$HttpsPort = 5443,
     [string]$CertificatePath = '',
-    [string]$CertificateKeyPath = '',
+    [string]$CertificatePassword = '',
     [string[]]$AllowedNetworks = @('127.0.0.1/32','::1/128')
 )
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path $PackageDirectory).Path
 $target = [System.IO.Path]::GetFullPath($InstallDirectory)
-$managementArguments = @('BindAddress','HttpPort','HttpsPort','CertificatePath','CertificateKeyPath','AllowedNetworks')
+$managementArguments = @('BindAddress','HttpPort','HttpsPort','CertificatePath','CertificatePassword','AllowedNetworks')
 $updateManagement = $managementArguments | Where-Object { $PSBoundParameters.ContainsKey($_) } | Select-Object -First 1
 
 function New-ManagementSettings {
     return [ordered]@{
-        BindAddress = $BindAddress
-        HttpPort = $HttpPort
-        HttpsPort = $HttpsPort
-        CertificatePath = $CertificatePath
-        CertificateKeyPath = $CertificateKeyPath
         AllowedNetworks = $AllowedNetworks
+    }
+}
+
+function Set-KestrelSettings($Settings) {
+    $httpsUrl = if ($BindAddress -in @('127.0.0.1','::1')) { "https://${BindAddress}:$HttpsPort" } else { "https://*:$HttpsPort" }
+    $kestrel = [ordered]@{
+        Endpoints = [ordered]@{
+            Http = [ordered]@{ Url = "http://127.0.0.1:$HttpPort" }
+            Https = [ordered]@{
+                Url = $httpsUrl
+                Certificate = [ordered]@{ Path = $CertificatePath; Password = $CertificatePassword }
+            }
+        }
+    }
+    if ($Settings -is [System.Collections.IDictionary]) {
+        $Settings['Kestrel'] = $kestrel
+    } elseif ($null -eq $Settings.PSObject.Properties['Kestrel']) {
+        $Settings | Add-Member -MemberType NoteProperty -Name Kestrel -Value ([pscustomobject]$kestrel)
+    } else {
+        $Settings.Kestrel = [pscustomobject]$kestrel
     }
 }
 
@@ -52,7 +67,7 @@ $dotnetCommand = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $dotnetCommand) { throw 'dotnet was not found. Install ASP.NET Core 8 Runtime first.' }
 $hasAspNetCore8 = dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft\.AspNetCore\.App 8\.' }
 if (-not $hasAspNetCore8) { throw 'Microsoft.AspNetCore.App 8.x was not found. Install ASP.NET Core 8 Runtime first.' }
-if ($BindAddress -notin @('127.0.0.1','::1') -and (-not (Test-ConfiguredFile $CertificatePath) -or -not (Test-ConfiguredFile $CertificateKeyPath))) { throw 'LAN binding requires existing HTTPS certificate and private key files.' }
+if ($BindAddress -notin @('127.0.0.1','::1') -and (-not (Test-ConfiguredFile $CertificatePath) -or [string]::IsNullOrWhiteSpace($CertificatePassword))) { throw 'LAN binding requires an existing PFX certificate and password.' }
 
 $existingData = Join-Path $target 'data'
 $existingConfig = Join-Path $target 'appsettings.Production.json'
@@ -64,21 +79,16 @@ if (-not (Test-Path $existingConfig)) {
     $settings = @{
         Database = @{ Provider = 'Sqlite' }
         ConnectionStrings = @{ Sqlite = 'Data Source=data/nginx-manager.db' }
-        Management = @{ BindAddress=$BindAddress; HttpPort=$HttpPort; HttpsPort=$HttpsPort; CertificatePath=$CertificatePath; CertificateKeyPath=$CertificateKeyPath; AllowedNetworks=$AllowedNetworks }
+        Management = @{ AllowedNetworks=$AllowedNetworks }
     }
+    if ($updateManagement) { Set-KestrelSettings $settings }
     $settings | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $existingConfig -Encoding UTF8
     $managementConfigurationWritten = [bool]$updateManagement
 } else {
     $settings = Get-Content -LiteralPath $existingConfig -Raw | ConvertFrom-Json
-    $existingManagement = $settings.Management
-    $invalidLanConfiguration = $null -ne $existingManagement -and
-        $existingManagement.BindAddress -notin @('127.0.0.1','::1') -and
-        (-not (Test-ConfiguredFile $existingManagement.CertificatePath) -or -not (Test-ConfiguredFile $existingManagement.CertificateKeyPath))
-    if ($updateManagement -or $invalidLanConfiguration) {
-        if ($invalidLanConfiguration -and -not $updateManagement) {
-            Write-Warning 'Existing LAN configuration has no valid certificate. Falling back to loopback HTTP.'
-        }
+    if ($updateManagement) {
         Set-ManagementSettings $settings (New-ManagementSettings)
+        Set-KestrelSettings $settings
         $settings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $existingConfig -Encoding UTF8
         $managementConfigurationWritten = $true
     }
@@ -86,8 +96,7 @@ if (-not (Test-Path $existingConfig)) {
 
 if ($managementConfigurationWritten) {
     $runtimeHttpsConfig = Join-Path $existingData 'management-https.json'
-    $runtimeSettings = @{ Management = @{ CertificatePath=$CertificatePath; CertificateKeyPath=$CertificateKeyPath } }
-    $runtimeSettings | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $runtimeHttpsConfig -Encoding UTF8
+    if (Test-Path -LiteralPath $runtimeHttpsConfig) { Remove-Item -LiteralPath $runtimeHttpsConfig -Force }
 }
 
 $dotnetHost = $dotnetCommand.Source

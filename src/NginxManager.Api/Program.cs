@@ -1,4 +1,3 @@
-using System.Net;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
@@ -17,8 +16,6 @@ if (OperatingSystem.IsWindows() && serviceMode?.Equals("Windows", StringComparis
     builder.Host.UseWindowsService(options => options.ServiceName = "NginxManager");
 if (OperatingSystem.IsLinux() && serviceMode?.Equals("Systemd", StringComparison.OrdinalIgnoreCase) == true)
     builder.Host.UseSystemd();
-
-ConfigureKestrel(builder);
 
 var databaseProvider = builder.Configuration["Database:Provider"] ?? "Sqlite";
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -110,32 +107,5 @@ await using (var scope = app.Services.CreateAsyncScope())
 }
 
 await app.RunAsync();
-
-static void ConfigureKestrel(WebApplicationBuilder builder)
-{
-    var section = builder.Configuration.GetSection("Management");
-    var addressText = section["BindAddress"] ?? "127.0.0.1";
-    if (!IPAddress.TryParse(addressText, out var address)) throw new InvalidOperationException("Management:BindAddress 必须是有效 IP 地址。");
-    var cert = Resolve(section["CertificatePath"]);
-    var key = Resolve(section["CertificateKeyPath"]);
-    var hasCertificateFiles = !string.IsNullOrWhiteSpace(cert) && !string.IsNullOrWhiteSpace(key) && File.Exists(cert) && File.Exists(key);
-    var managementCertificate = hasCertificateFiles ? ManagementCertificateLoader.LoadPemPair(cert!, key!) : null;
-    if (!IPAddress.IsLoopback(address) && managementCertificate is null)
-        throw new InvalidOperationException("局域网监听必须配置有效的 Management:CertificatePath 和 CertificateKeyPath。");
-
-    builder.WebHost.ConfigureKestrel(options =>
-    {
-        if (managementCertificate is not null)
-        {
-            options.Listen(address, section.GetValue("HttpsPort", 5443), listen => listen.UseHttps(managementCertificate));
-        }
-        else
-        {
-            options.Listen(address, section.GetValue("HttpPort", 5080));
-        }
-    });
-
-    string? Resolve(string? value) => string.IsNullOrWhiteSpace(value) ? null : Path.IsPathRooted(value) ? value : Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, value));
-}
 
 public partial class Program;
