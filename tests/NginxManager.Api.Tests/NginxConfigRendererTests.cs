@@ -9,6 +9,7 @@ using NginxManager.Api.Services;
 using System.Text.Json;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Net.Security;
 using Xunit;
 
 namespace NginxManager.Api.Tests;
@@ -182,6 +183,24 @@ public sealed class NginxConfigRendererTests : IAsyncLifetime
         var error = Assert.Throws<InvalidOperationException>(() => ManagementCertificateLoader.LoadPemPair(certificatePath, privateKeyPath));
 
         Assert.Contains("不匹配", error.Message);
+    }
+
+    [Fact]
+    public void Management_Certificate_Loader_Creates_Server_Tls_Context()
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=manager.local", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var certificatePath = Path.Combine(_root, "management.crt");
+        var privateKeyPath = Path.Combine(_root, "management.key");
+        File.WriteAllText(certificatePath, certificate.ExportCertificatePem());
+        File.WriteAllText(privateKeyPath, key.ExportPkcs8PrivateKeyPem());
+
+        using var loaded = ManagementCertificateLoader.LoadPemPair(certificatePath, privateKeyPath);
+        var context = SslStreamCertificateContext.Create(loaded, null);
+
+        Assert.True(loaded.HasPrivateKey);
+        Assert.NotNull(context);
     }
 
     private CertificateRecord Certificate(string name, DateTimeOffset notAfter) => new()
