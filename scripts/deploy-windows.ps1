@@ -7,20 +7,13 @@ param(
     [int]$HttpPort = 5080,
     [int]$HttpsPort = 5443,
     [string]$CertificatePath = '',
-    [string]$CertificatePassword = '',
-    [string[]]$AllowedNetworks = @('127.0.0.1/32','::1/128')
+    [string]$CertificatePassword = ''
 )
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path $PackageDirectory).Path
 $target = [System.IO.Path]::GetFullPath($InstallDirectory)
-$managementArguments = @('BindAddress','HttpPort','HttpsPort','CertificatePath','CertificatePassword','AllowedNetworks')
+$managementArguments = @('BindAddress','HttpPort','HttpsPort','CertificatePath','CertificatePassword')
 $updateManagement = $managementArguments | Where-Object { $PSBoundParameters.ContainsKey($_) } | Select-Object -First 1
-
-function New-ManagementSettings {
-    return [ordered]@{
-        AllowedNetworks = $AllowedNetworks
-    }
-}
 
 function Set-KestrelSettings($Settings) {
     $httpsUrl = if ($BindAddress -in @('127.0.0.1','::1')) { "https://${BindAddress}:$HttpsPort" } else { "https://*:$HttpsPort" }
@@ -48,20 +41,6 @@ function Test-ConfiguredFile([string]$PathValue) {
     return Test-Path -LiteralPath $candidate -PathType Leaf
 }
 
-function Set-ManagementSettings($Settings, $Management) {
-    if ($null -eq $Settings.PSObject.Properties['Management']) {
-        $Settings | Add-Member -MemberType NoteProperty -Name Management -Value ([pscustomobject]$Management)
-        return
-    }
-    foreach ($entry in $Management.GetEnumerator()) {
-        if ($null -eq $Settings.Management.PSObject.Properties[$entry.Key]) {
-            $Settings.Management | Add-Member -MemberType NoteProperty -Name $entry.Key -Value $entry.Value
-        } else {
-            $Settings.Management.($entry.Key) = $entry.Value
-        }
-    }
-}
-
 if (-not (Test-Path (Join-Path $source 'NginxManager.Api.dll'))) { throw 'PackageDirectory does not contain NginxManager.Api.dll.' }
 $dotnetCommand = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $dotnetCommand) { throw 'dotnet was not found. Install ASP.NET Core 8 Runtime first.' }
@@ -79,7 +58,6 @@ if (-not (Test-Path $existingConfig)) {
     $settings = @{
         Database = @{ Provider = 'Sqlite' }
         ConnectionStrings = @{ Sqlite = 'Data Source=data/nginx-manager.db' }
-        Management = @{ AllowedNetworks=$AllowedNetworks }
     }
     if ($updateManagement) { Set-KestrelSettings $settings }
     $settings | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $existingConfig -Encoding UTF8
@@ -87,7 +65,6 @@ if (-not (Test-Path $existingConfig)) {
 } else {
     $settings = Get-Content -LiteralPath $existingConfig -Raw | ConvertFrom-Json
     if ($updateManagement) {
-        Set-ManagementSettings $settings (New-ManagementSettings)
         Set-KestrelSettings $settings
         $settings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $existingConfig -Encoding UTF8
         $managementConfigurationWritten = $true

@@ -8,7 +8,6 @@ param(
     [string]$PackageDirectory = "$PSScriptRoot\..\publish\framework-dependent",
     [string]$NginxCertificatePath = '',
     [string]$NginxPrivateKeyPath = '',
-    [string[]]$AllowedNetworks = @(),
     [switch]$Force
 )
 
@@ -108,20 +107,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to restrict PFX permissions.' }
 & $openssl x509 -in $certificatePath -noout -subject -dates -ext subjectAltName
 if ($LASTEXITCODE -ne 0) { throw 'Generated certificate validation failed.' }
 
-if ($AllowedNetworks.Count -eq 0) {
-    $octets = $IpAddress.Split('.')
-    if ($octets.Count -eq 4) { $AllowedNetworks = @((($octets[0..2] -join '.') + '.0/24'), '127.0.0.1/32', '::1/128') }
-    else { $AllowedNetworks = @('127.0.0.1/32', '::1/128') }
-}
-
 & (Join-Path $PSScriptRoot 'deploy-windows.ps1') `
     -PackageDirectory $PackageDirectory `
     -InstallDirectory $InstallDirectory `
     -BindAddress $IpAddress `
     -HttpsPort $HttpsPort `
     -CertificatePath $pfxPath `
-    -CertificatePassword $pfxPassword `
-    -AllowedNetworks $AllowedNetworks
+    -CertificatePassword $pfxPassword
 if ($LASTEXITCODE -ne 0) { throw "Deployment failed with exit code $LASTEXITCODE." }
 
 Write-Host "Management HTTPS configured: https://${DnsName}:$HttpsPort"

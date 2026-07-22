@@ -65,22 +65,25 @@ MySQL 8.0+：
 
 ## 局域网正式 HTTPS
 
-初始化阶段保持默认 loopback HTTP。导入域名匹配的正式证书并设为管理证书后，配置生产监听：
+初始化阶段保持默认 loopback HTTP。生产环境使用 Kestrel 原生 PFX 证书配置：
 
 ```json
 {
-  "Management": {
-    "BindAddress": "192.168.1.10",
-    "HttpsPort": 5443,
-    "CertificatePath": "C:/nginx/cert/manager.pem",
-    "CertificateKeyPath": "C:/nginx/cert/manager.key",
-    "AllowedNetworks": [ "192.168.1.0/24" ]
-  },
-  "AllowedHosts": "manager.example.internal;192.168.1.10"
+  "Kestrel": {
+    "Endpoints": {
+      "Https": {
+        "Url": "https://*:5443",
+        "Certificate": {
+          "Path": "C:/Program Files/NginxManager/cert/management.pfx",
+          "Password": "PFX password"
+        }
+      }
+    }
+  }
 }
 ```
 
-非 loopback 地址缺少有效证书时，应用会拒绝启动。来源 IP 不在 `AllowedNetworks` 时返回 403。管理 HTTPS 由 Kestrel 提供，不依赖被管理的 Nginx。
+管理平台不再限制客户端来源网段。管理 HTTPS 由 Kestrel 提供，不依赖被管理的 Nginx；生产环境应通过防火墙和登录认证控制访问。
 
 ## 构建与部署
 
@@ -100,15 +103,14 @@ Windows（管理员 PowerShell）：
 .\scripts\deploy-windows.ps1 -PackageDirectory .\publish\framework-dependent
 ```
 
-不传参数时默认使用上述发布目录，并以 `127.0.0.1:5080` 首次启动。配置局域网正式 HTTPS 时可重复运行部署脚本；显式传入的监听、证书和允许网段参数会更新已有的 `appsettings.Production.json`：
+不传参数时默认使用上述发布目录，并以 `127.0.0.1:5080` 首次启动。配置局域网正式 HTTPS 时可重复运行部署脚本；显式传入的监听和 PFX 证书参数会更新已有的 `appsettings.Production.json`：
 
 ```powershell
 .\scripts\deploy-windows.ps1 `
   -BindAddress "192.168.1.20" `
   -HttpsPort 5443 `
-  -CertificatePath "D:\nginx\cert\manager.pem" `
-  -CertificateKeyPath "D:\nginx\cert\manager.key" `
-  -AllowedNetworks "192.168.1.0/24"
+  -CertificatePath "C:\Program Files\NginxManager\cert\management.pfx" `
+  -CertificatePassword "PFX password"
 ```
 
 也可以使用 OpenSSL 在目标主机生成带 DNS/IP SAN 的自签名管理证书，并自动配置、重启服务：

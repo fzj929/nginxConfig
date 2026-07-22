@@ -86,7 +86,6 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
     await context.Response.WriteAsJsonAsync(new { message = status == 500 ? "服务器处理请求时发生错误。" : exception?.Message, traceId = context.TraceIdentifier });
 }));
 app.UseRateLimiter();
-app.UseMiddleware<NetworkAllowListMiddleware>();
 app.UseAuthentication();
 app.UseMiddleware<CsrfProtectionMiddleware>();
 app.UseAuthorization();
