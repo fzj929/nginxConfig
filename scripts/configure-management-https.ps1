@@ -74,6 +74,12 @@ if ($generateCertificate) {
 & icacls.exe $privateKeyPath /inheritance:r /grant:r '*S-1-5-18:(R)' '*S-1-5-32-544:(R)' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Failed to restrict private key permissions.' }
 
+$certificatePublicKey = (& $openssl x509 -in $certificatePath -pubkey -noout) -join "`n"
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read the certificate public key.' }
+$privatePublicKey = (& $openssl pkey -in $privateKeyPath -pubout) -join "`n"
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read the private key public key.' }
+if ($certificatePublicKey.Trim() -ne $privatePublicKey.Trim()) { throw 'The certificate and private key do not match. Use -Force to generate a new pair.' }
+
 & $openssl x509 -in $certificatePath -noout -subject -dates -ext subjectAltName
 if ($LASTEXITCODE -ne 0) { throw 'Generated certificate validation failed.' }
 

@@ -7,6 +7,8 @@ using NginxManager.Api.Data;
 using NginxManager.Api.Models;
 using NginxManager.Api.Services;
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Xunit;
 
 namespace NginxManager.Api.Tests;
@@ -163,6 +165,23 @@ public sealed class NginxConfigRendererTests : IAsyncLifetime
         var items = Assert.IsAssignableFrom<IEnumerable<CertificateRecord>>(response.Value).ToList();
 
         Assert.Equal(["sooner", "later"], items.Select(x => x.Name));
+    }
+
+    [Fact]
+    public void Management_Certificate_Loader_Rejects_Mismatched_Private_Key()
+    {
+        using var certificateKey = RSA.Create(2048);
+        using var otherKey = RSA.Create(2048);
+        var request = new CertificateRequest("CN=manager.local", certificateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var certificatePath = Path.Combine(_root, "management.crt");
+        var privateKeyPath = Path.Combine(_root, "management.key");
+        File.WriteAllText(certificatePath, certificate.ExportCertificatePem());
+        File.WriteAllText(privateKeyPath, otherKey.ExportPkcs8PrivateKeyPem());
+
+        var error = Assert.Throws<InvalidOperationException>(() => ManagementCertificateLoader.LoadPemPair(certificatePath, privateKeyPath));
+
+        Assert.Contains("不匹配", error.Message);
     }
 
     private CertificateRecord Certificate(string name, DateTimeOffset notAfter) => new()

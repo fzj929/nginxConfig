@@ -56,6 +56,7 @@ if ($BindAddress -notin @('127.0.0.1','::1') -and (-not (Test-ConfiguredFile $Ce
 
 $existingData = Join-Path $target 'data'
 $existingConfig = Join-Path $target 'appsettings.Production.json'
+$managementConfigurationWritten = $false
 New-Item -ItemType Directory -Force -Path $target | Out-Null
 Get-ChildItem -LiteralPath $source -Force | Where-Object { $_.Name -notin @('data','appsettings.Production.json') } | Copy-Item -Destination $target -Recurse -Force
 New-Item -ItemType Directory -Force -Path $existingData | Out-Null
@@ -66,6 +67,7 @@ if (-not (Test-Path $existingConfig)) {
         Management = @{ BindAddress=$BindAddress; HttpPort=$HttpPort; HttpsPort=$HttpsPort; CertificatePath=$CertificatePath; CertificateKeyPath=$CertificateKeyPath; AllowedNetworks=$AllowedNetworks }
     }
     $settings | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $existingConfig -Encoding UTF8
+    $managementConfigurationWritten = [bool]$updateManagement
 } else {
     $settings = Get-Content -LiteralPath $existingConfig -Raw | ConvertFrom-Json
     $existingManagement = $settings.Management
@@ -78,7 +80,14 @@ if (-not (Test-Path $existingConfig)) {
         }
         Set-ManagementSettings $settings (New-ManagementSettings)
         $settings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $existingConfig -Encoding UTF8
+        $managementConfigurationWritten = $true
     }
+}
+
+if ($managementConfigurationWritten) {
+    $runtimeHttpsConfig = Join-Path $existingData 'management-https.json'
+    $runtimeSettings = @{ Management = @{ CertificatePath=$CertificatePath; CertificateKeyPath=$CertificateKeyPath } }
+    $runtimeSettings | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $runtimeHttpsConfig -Encoding UTF8
 }
 
 $dotnetHost = $dotnetCommand.Source

@@ -118,15 +118,16 @@ static void ConfigureKestrel(WebApplicationBuilder builder)
     if (!IPAddress.TryParse(addressText, out var address)) throw new InvalidOperationException("Management:BindAddress 必须是有效 IP 地址。");
     var cert = Resolve(section["CertificatePath"]);
     var key = Resolve(section["CertificateKeyPath"]);
-    var hasCertificate = !string.IsNullOrWhiteSpace(cert) && !string.IsNullOrWhiteSpace(key) && File.Exists(cert) && File.Exists(key);
-    if (!IPAddress.IsLoopback(address) && !hasCertificate)
+    var hasCertificateFiles = !string.IsNullOrWhiteSpace(cert) && !string.IsNullOrWhiteSpace(key) && File.Exists(cert) && File.Exists(key);
+    var managementCertificate = hasCertificateFiles ? ManagementCertificateLoader.LoadPemPair(cert!, key!) : null;
+    if (!IPAddress.IsLoopback(address) && managementCertificate is null)
         throw new InvalidOperationException("局域网监听必须配置有效的 Management:CertificatePath 和 CertificateKeyPath。");
 
     builder.WebHost.ConfigureKestrel(options =>
     {
-        if (hasCertificate)
+        if (managementCertificate is not null)
         {
-            options.Listen(address, section.GetValue("HttpsPort", 5443), listen => listen.UseHttps(cert!, key!));
+            options.Listen(address, section.GetValue("HttpsPort", 5443), listen => listen.UseHttps(managementCertificate));
         }
         else
         {
