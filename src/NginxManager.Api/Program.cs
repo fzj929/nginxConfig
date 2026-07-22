@@ -67,6 +67,7 @@ builder.Services.AddScoped<CertificateService>();
 builder.Services.AddScoped<LogTailService>();
 builder.Services.AddScoped<AuditService>();
 builder.Services.AddSingleton<BootstrapService>();
+builder.Services.AddHostedService<NginxStartupService>();
 
 var app = builder.Build();
 

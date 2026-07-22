@@ -110,7 +110,51 @@ public sealed class NginxEnvironmentService(AppDbContext db, ILogger<NginxEnviro
         if (pid.HasValue && IsExpectedProcess(pid.Value, settings)) return new(false, -1, "", "受管 Nginx 已经在运行。");
         if (!IsManagedConfigReady(settings, out var configIssue))
             return new(false, -1, "", configIssue!);
+
+        var configTest = await TestConfigAsync(settings.MainConfigPath, ct);
+        if (!configTest.Success) return configTest;
+        if (OperatingSystem.IsWindows()) return await StartWindowsAsync(settings, ct);
         return await RunAsync(settings, ["-p", NormalizePrefix(settings.NginxRoot), "-c", NormalizePath(settings.MainConfigPath)], TimeSpan.FromSeconds(20), ct);
+    }
+
+    private async Task<CommandResult> StartWindowsAsync(SystemSetting settings, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = Path.GetFullPath(settings.ExecutablePath),
+            WorkingDirectory = Path.GetFullPath(settings.NginxRoot),
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        psi.ArgumentList.Add("-p");
+        psi.ArgumentList.Add(NormalizePrefix(settings.NginxRoot));
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(NormalizePath(settings.MainConfigPath));
+
+        try
+        {
+            using var process = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 Nginx 进程。");
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline)
+            {
+                var pid = ReadManagedPid(settings);
+                if (pid.HasValue && IsExpectedProcess(pid.Value, settings))
+                    return new(true, 0, $"Nginx 已启动，PID: {pid.Value}。", "");
+                if (process.HasExited)
+                    return new(false, process.ExitCode, "", $"Nginx 启动失败，进程退出码：{process.ExitCode}。请查看 error.log。");
+                await Task.Delay(200, ct);
+            }
+            return new(false, -1, "", "Nginx 进程已创建，但 10 秒内未检测到受管 PID。请查看 error.log。");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Nginx start failed");
+            return new(false, -1, "", ex.Message);
+        }
     }
 
     private async Task<CommandResult> SignalAsync(SystemSetting settings, string signal, CancellationToken ct)
