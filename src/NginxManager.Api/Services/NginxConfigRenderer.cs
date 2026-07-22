@@ -116,14 +116,15 @@ public sealed class NginxConfigRenderer(AppDbContext db)
                 sb.AppendLine($"      return {(route.ReturnStatus is 401 or 403 or 404 ? route.ReturnStatus : 403)};");
                 break;
             default:
-                var target = route.UpstreamGroupId.HasValue
+                var usesUpstreamGroup = route.UpstreamGroupId.HasValue;
+                var target = usesUpstreamGroup
                     ? $"http://{SafeName(groups.Single(x => x.Id == route.UpstreamGroupId && x.Kind == "http").Name)}"
                     : SafeProxyTarget(route.TargetUrl);
                 sb.AppendLine($"      proxy_pass {target};");
                 sb.AppendLine($"      proxy_connect_timeout {route.ConnectTimeoutSeconds}s;");
                 sb.AppendLine($"      proxy_send_timeout {route.SendTimeoutSeconds}s;");
                 sb.AppendLine($"      proxy_read_timeout {route.ReadTimeoutSeconds}s;");
-                sb.AppendLine("      proxy_set_header Host $host;");
+                sb.AppendLine($"      proxy_set_header Host {(usesUpstreamGroup ? "$host" : "$proxy_host")};");
                 sb.AppendLine("      proxy_set_header X-Real-IP $remote_addr;");
                 sb.AppendLine("      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;");
                 sb.AppendLine("      proxy_set_header X-Forwarded-Proto $scheme;");
@@ -173,7 +174,17 @@ public sealed class NginxConfigRenderer(AppDbContext db)
     private static string SafeUri(string? value) => !string.IsNullOrWhiteSpace(value) && value.StartsWith('/') && !value.Contains(';') ? value : throw new InvalidOperationException("无效 URI。");
     private static string SafeIndex(string value) => value.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(x => !x.Contains('/') && !x.Contains(';')) ? value : throw new InvalidOperationException("无效首页文件。");
     private static string SafeRedirect(string? value) => Uri.TryCreate(value, UriKind.RelativeOrAbsolute, out _) && !value!.Contains(';') ? value : throw new InvalidOperationException("无效重定向目标。");
-    private static string SafeProxyTarget(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? value! : throw new InvalidOperationException("无效代理目标。");
+    private static string SafeProxyTarget(string? value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(uri.Fragment))
+            throw new InvalidOperationException("无效代理目标。");
+
+        // A trailing slash on an origin-only proxy_pass makes Nginx replace the
+        // matched location prefix. Remove it so the complete request URI is kept.
+        return uri.AbsolutePath == "/" && string.IsNullOrEmpty(uri.Query)
+            ? value!.TrimEnd('/')
+            : value!;
+    }
     private static string SafeHost(string value) => !value.Any(char.IsWhiteSpace) && !value.Contains(';') ? value : throw new InvalidOperationException("无效上游 SNI。");
     private static string RequireExistingDirectory(string? value, string route)
     {

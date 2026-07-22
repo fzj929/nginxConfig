@@ -84,6 +84,33 @@ public sealed class NginxConfigRendererTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Direct_Proxy_Preserves_Request_Path_And_Uses_Upstream_Host()
+    {
+        _db.HttpServices.Add(new HttpService
+        {
+            Name = "publish",
+            Port = 6043,
+            Routes =
+            [
+                new()
+                {
+                    Name = "resources",
+                    Path = "/resource/",
+                    TargetUrl = "http://192.168.18.232:5023/"
+                }
+            ]
+        });
+        await _db.SaveChangesAsync();
+
+        var result = await new NginxConfigRenderer(_db).RenderAsync(Settings());
+
+        Assert.Contains("location /resource/", result);
+        Assert.Contains("proxy_pass http://192.168.18.232:5023;", result);
+        Assert.Contains("proxy_set_header Host $proxy_host;", result);
+        Assert.DoesNotContain("proxy_pass http://192.168.18.232:5023/;", result);
+    }
+
+    [Fact]
     public async Task Schema_Upgrade_Adds_Route_Priority_To_Existing_Sqlite_Database()
     {
         _db.HttpServices.Add(new HttpService
