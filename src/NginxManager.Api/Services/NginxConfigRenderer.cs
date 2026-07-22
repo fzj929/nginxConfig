@@ -90,7 +90,7 @@ public sealed class NginxConfigRenderer(AppDbContext db)
         foreach (var rule in service.AccessRules.Where(x => x.RouteRuleId == null).OrderBy(x => x.Priority))
             sb.AppendLine($"    {SafeAction(rule.Action)} {SafeNetwork(rule.Network)};");
 
-        foreach (var route in service.Routes.OrderByDescending(x => x.Priority).ThenByDescending(x => x.Path.Length))
+        foreach (var route in service.Routes.OrderByDescending(x => x.Priority).ThenBy(x => x.Id))
             RenderRoute(sb, route, groups);
         sb.AppendLine("  }");
     }
@@ -183,4 +183,3 @@ public sealed class NginxConfigRenderer(AppDbContext db)
         return full;
     }
 }
-

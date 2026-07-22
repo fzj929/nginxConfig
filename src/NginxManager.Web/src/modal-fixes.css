@@ -8,3 +8,79 @@
 .modal {
   max-height: calc(100dvh - 32px);
 }
+
+.route-order-note {
+  margin: -4px 0 12px;
+  padding: 10px 13px;
+  border-left: 3px solid var(--acid);
+  background: #c8ff3d0a;
+  color: #b8c3b5;
+  font: 11px/1.5 "Cascadia Code", monospace;
+}
+
+.route-card {
+  margin-bottom: 12px;
+  padding-top: 0;
+  overflow: hidden;
+}
+
+.route-card::before {
+  top: 14px;
+  background: var(--acid);
+}
+
+.route-order-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 -22px 20px;
+  padding: 12px 16px 12px 22px;
+  border-bottom: 1px solid var(--line);
+  background: #0e120e;
+}
+
+.route-rank,
+.route-order-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.route-rank > span {
+  color: var(--acid);
+  font: 700 18px "Cascadia Code", monospace;
+  letter-spacing: -.04em;
+}
+
+.route-rank > div {
+  display: grid;
+  gap: 2px;
+}
+
+.route-rank b {
+  color: var(--paper);
+  font-size: 12px;
+}
+
+.route-rank small {
+  color: var(--muted);
+  font: 10px "Cascadia Code", monospace;
+}
+
+.route-order-actions button {
+  padding: 6px 9px;
+  font-size: 10px;
+}
+
+.route-order-actions button:disabled {
+  opacity: .3;
+  cursor: not-allowed;
+}
+
+@media (max-width: 560px) {
+  .route-order-bar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

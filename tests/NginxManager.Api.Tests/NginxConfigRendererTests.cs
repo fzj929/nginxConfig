@@ -64,6 +64,26 @@ public sealed class NginxConfigRendererTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Renders_Routes_In_Explicit_Priority_Order()
+    {
+        _db.HttpServices.Add(new HttpService
+        {
+            Name = "ordered",
+            Port = 8082,
+            Routes =
+            [
+                new() { Name = "bottom", Path = "/bottom/", TargetUrl = "http://127.0.0.1:5002", Priority = 1 },
+                new() { Name = "top", Path = "/top/", TargetUrl = "http://127.0.0.1:5001", Priority = 2 }
+            ]
+        });
+        await _db.SaveChangesAsync();
+
+        var result = await new NginxConfigRenderer(_db).RenderAsync(Settings());
+
+        Assert.True(result.IndexOf("location /top/", StringComparison.Ordinal) < result.IndexOf("location /bottom/", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Dashboard_Counts_Expiring_Certificates_With_Sqlite()
     {
         _db.Certificates.Add(new CertificateRecord
