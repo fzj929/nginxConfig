@@ -84,6 +84,29 @@ public sealed class NginxConfigRendererTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Schema_Upgrade_Adds_Route_Priority_To_Existing_Sqlite_Database()
+    {
+        _db.HttpServices.Add(new HttpService
+        {
+            Name = "legacy",
+            Port = 8083,
+            Routes =
+            [
+                new() { Name = "first", Path = "/first/", TargetUrl = "http://127.0.0.1:5001" },
+                new() { Name = "second", Path = "/second/", TargetUrl = "http://127.0.0.1:5002" }
+            ]
+        });
+        await _db.SaveChangesAsync();
+        await _db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Routes\" DROP COLUMN \"Priority\"");
+
+        await DatabaseSchemaUpgradeService.UpgradeAsync(_db);
+
+        var routes = await _db.Routes.OrderByDescending(x => x.Priority).ToListAsync();
+        Assert.Equal(["first", "second"], routes.Select(x => x.Name));
+        Assert.Equal([2, 1], routes.Select(x => x.Priority));
+    }
+
+    [Fact]
     public async Task Dashboard_Counts_Expiring_Certificates_With_Sqlite()
     {
         _db.Certificates.Add(new CertificateRecord

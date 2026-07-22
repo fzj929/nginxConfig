@@ -76,7 +76,7 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
     var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
     var status = exception switch
     {
-        ArgumentException => StatusCodes.Status400BadRequest,
+        ArgumentException or InvalidOperationException => StatusCodes.Status400BadRequest,
         DirectoryNotFoundException or FileNotFoundException => StatusCodes.Status400BadRequest,
         UnauthorizedAccessException => StatusCodes.Status403Forbidden,
         KeyNotFoundException => StatusCodes.Status404NotFound,
@@ -99,6 +99,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.EnsureCreatedAsync();
+    await DatabaseSchemaUpgradeService.UpgradeAsync(db);
     if (!await db.Settings.AnyAsync())
     {
         db.Settings.Add(new NginxManager.Api.Models.SystemSetting());
